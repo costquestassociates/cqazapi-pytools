@@ -500,7 +500,7 @@ class cqazapipytools:
         print(f'locate() completed in {time.perf_counter() - pcs:.4f}s')
         return sorted(results,key=lambda u: u.get('sourcekey',''))
 
-    def match(self, vintage, in_list, workers=16, interpolate:bool = None):
+    def match(self, vintage, in_list, workers=16, interpolate:bool = None, batch_size=None):
         pcs = time.perf_counter()
         results = []
         qstr = ''
@@ -508,7 +508,12 @@ class cqazapipytools:
         if len(in_list) * self.getCredits('fabricext','match','GET') < self.getCredits('fabricext','match','POST'):
             results = self.bulkApiAction(f'fabricext/{vintage}/match{qstr}', 'GET', in_list, 1, workers)
         else:
-            results = self.bulkApiAction(f'fabricext/{vintage}/match{qstr}', 'POST', in_list, self.getMaxRequest('fabricext','match'), workers)
+            api_max = self.getMaxRequest('fabricext','match')
+            if batch_size is not None:
+                if not isinstance(batch_size, int) or batch_size <= 0:
+                    raise ValueError('batch_size must be a positive integer')
+                api_max = min(batch_size, api_max)
+            results = self.bulkApiAction(f'fabricext/{vintage}/match{qstr}', 'POST', in_list, api_max, workers)
         print(f'match() completed in {time.perf_counter() - pcs:.4f}s')
         return results
 
