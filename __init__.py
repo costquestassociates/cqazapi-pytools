@@ -14,6 +14,7 @@ import csv
 import copy
 from collections import OrderedDict
 from contextlib import closing
+import random
 
 csv.field_size_limit(100000000)
 
@@ -42,7 +43,7 @@ def flatten(nested, separator="_", root_keys_to_ignore=None):
 
 class cqazapipytools:
 
-    def __init__(self, apikey:str, baseurl:str = 'https://api.costquest.com/', cachepath:str = None, maxretries:int = 3, quietmode:bool = False):
+    def __init__(self, apikey:str, baseurl:str = 'https://api.costquest.com/', cachepath:str = None, maxretries:int = 3, quietmode:bool = False, ignoreerrors:bool = False, conn_timeout:int = 10, read_timeout:int = 120):
         self.apikey = apikey
         self.baseurl = baseurl
         self.sessionpool = queue.Queue()
@@ -55,6 +56,9 @@ class cqazapipytools:
         if not cachepath == None:
             self.usecache = True
             self.createCache()
+        self.conn_timeout = conn_timeout
+        self.read_timeout = read_timeout
+        self.ignoreerrors = ignoreerrors
         self.listapis = self.apiAction('accountcontrol/listapis', 'GET', usecache=False)
         self.failedrequests = []
 
@@ -177,31 +181,33 @@ class cqazapipytools:
         if action_usecache:
             cache_result = self.loadCache(url, method, in_json)
             if not cache_result is None:
+                self.sessionpool.put(session)  # added - return unused session to pool on cache hit
                 endtime = time.perf_counter()
                 self.count += 1
                 if not self.quietmode:
                     print(f"API request ({self.count}/{self.total}) to CACHE {url} succeeded in {str(round(float(endtime-starttime),3))}s")
                 return cache_result
-        if method.upper() == 'GET':
-            response = session.get(url)
-        if method.upper() == 'POST':
-            if noarray:
-                response = session.post(url, json=in_json[0])
-            else:
-                response = session.post(url, json=in_json)
+        try:  # added - close session if the HTTP request raises an exception
+            if method.upper() == 'GET':
+                response = session.get(url, timeout=(self.conn_timeout, self.read_timeout))
+            if method.upper() == 'POST':
+                if noarray:
+                    response = session.post(url, json=in_json[0], timeout=(self.conn_timeout, self.read_timeout))
+                else:
+                    response = session.post(url, json=in_json, timeout=(self.conn_timeout, self.read_timeout))
+        except requests.exceptions.RequestException:
+            session.close()
+            raise
         if response.status_code == 429:
             retryafter = int(response.headers.get('Retry-After', 60)) + 1
             print(f'Rate limiting encountered, waiting for {retryafter}s')
-            time.sleep(retryafter)
-            if method.upper() == 'GET':
-                return self.apiAction(url, 'GET')
-            if method.upper() == 'POST':
-                if noarray:
-                    return self.apiAction(url, method, in_json[0])
-                else:
-                    return self.apiAction(url, method, in_json)
+            session.close()  # added - discard session before retrying a rate-limited request
+            time.sleep(retryafter + random.uniform(0, 1))
+            return self.apiAction(url, method, None if method.upper() == 'GET' else in_json, usecache=usecache, noarray=noarray, bulkCacheUpdates=bulkCacheUpdates, cacheUpdates=cacheUpdates, maxRetries=maxRetries)
         elif response.status_code >= 400:
             print(f'API request failed with status code {response.status_code} and message {response.text} \n url: {url} \n method: {method} \n body: {in_json}')
+            session.close()  # added - discard session before surfacing HTTP failure
+            response.raise_for_status()
         else:
             self.sessionpool.put(session)
             endtime = time.perf_counter()
@@ -215,7 +221,7 @@ class cqazapipytools:
                     self.saveCache(url, method, in_json, response.json())
             return response.json()
 
-    def bulkApiAction(self, url, method, in_list, maxsize, workers=4, usecache=None, noarray=False, bulkCacheUpdates=False, ignoreerrors=False):
+    def bulkApiAction(self, url, method, in_list, maxsize, workers=4, usecache=None, noarray=False, bulkCacheUpdates=False):
         bulk_starttime = time.perf_counter()
         self.count = 0
         self.failedrequests = []
@@ -230,7 +236,7 @@ class cqazapipytools:
             try:
                 results = self.apiAction(url, method, in_list, usecache=usecache, bulkCacheUpdates=bulkCacheUpdates, cacheUpdates=cacheUpdates)
             except requests.exceptions.RequestException as e:
-                if not ignoreerrors:
+                if not self.ignoreerrors:
                     raise
                 self.failedrequests.append({'url': url, 'method': method, 'body': in_list, 'error': str(e)})
                 results = []
@@ -250,7 +256,7 @@ class cqazapipytools:
                         try:
                             result = self.apiAction(url, method, chunk, usecache=usecache, noarray=noarray, bulkCacheUpdates=bulkCacheUpdates, cacheUpdates=cacheUpdates)
                         except requests.exceptions.RequestException as e:
-                            if not ignoreerrors:
+                            if not self.ignoreerrors:
                                 raise
                             self.failedrequests.append({'url': url, 'method': method, 'body': chunk, 'error': str(e)})
                             q.task_done()
@@ -494,13 +500,15 @@ class cqazapipytools:
         print(f'locate() completed in {time.perf_counter() - pcs:.4f}s')
         return sorted(results,key=lambda u: u.get('sourcekey',''))
 
-    def match(self, vintage, in_list, workers=16):
+    def match(self, vintage, in_list, workers=16, interpolate:bool = None):
         pcs = time.perf_counter()
         results = []
+        qstr = ''
+        if interpolate and interpolate == True: qstr = '?interpolate=1'
         if len(in_list) * self.getCredits('fabricext','match','GET') < self.getCredits('fabricext','match','POST'):
-            results = self.bulkApiAction(f'fabricext/{vintage}/match', 'GET', in_list, 1, workers)
+            results = self.bulkApiAction(f'fabricext/{vintage}/match{qstr}', 'GET', in_list, 1, workers)
         else:
-            results = self.bulkApiAction(f'fabricext/{vintage}/match', 'POST', in_list, self.getMaxRequest('fabricext','match'), workers)
+            results = self.bulkApiAction(f'fabricext/{vintage}/match{qstr}', 'POST', in_list, self.getMaxRequest('fabricext','match'), workers)
         print(f'match() completed in {time.perf_counter() - pcs:.4f}s')
         return results
 

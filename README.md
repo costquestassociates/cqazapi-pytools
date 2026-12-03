@@ -57,7 +57,7 @@ print(response)
 ```
 
 There are a few options when instantiating:
-`cqazapipytools(apikey, baseurl='https://api.costquest.com/', cachepath=None, maxretries=3)`
+`cqazapipytools(apikey, baseurl='https://api.costquest.com/', cachepath=None, maxretries=3, quitemode=False, ignoreerrors=False, conn_timeout=10, read_timeout=120)`
 * Must provide a valid CostQuest API key.
 * Leave baseurl as default, typically.
 * `cachepath` defines the path to a cache file. Example being `cachepath='C:\Temp\cache.db'` on windows or `cachepath='~/cache.db'` on linux.
@@ -68,6 +68,10 @@ There are a few options when instantiating:
   * The cache can become very large. Consider having different cache files for different projects. Also consider using `clearCache()` or simply dropping the sqlite file when no longer needed.
   * If `usecache=False` for the `apiaction()` or `bulkApiAction()` functions that particular request or set of requests will skip caching, otherwise the global `usecache` setting will be used which is set to True when `cachepath` is provided.
 * `maxretries` defines the global number of retries to attempt for failed requests.
+* `quitemode` suppresses printed output if `True`.
+* `ignoreerrors` is a boolean value that defaults to `False`. When `True` the `failedrequests` list will be populated and can be checked/accessed in the calling code. This will help prevent single errors in large bulk requests from stopping processing, but it's imperative that the client checks for `failedrequests`.
+* `conn_timeout` is an int value in seconds that defaults to `10`. This is how long to attempt to connect to a remote HTTP service.
+* `read_timeout` is an int value in seconds that defaults to `120`. This is how long a period of inactivity (no bytes received) from a remote HTTP service before the request is considered a failure.
 
 
 
@@ -98,11 +102,10 @@ This is used to make a single API call.
 
 ### bulkApiAction
 
-`bulkApiAction(url, method, in_list, maxsize, *workers=4, *usecache,  *bulkCacheUpdates, *ignoreerrors)`
+`bulkApiAction(url, method, in_list, maxsize, *workers=4, *usecache,  *bulkCacheUpdates)`
 * `in_list` must be a list of items. It can be of any size.
 * `maxsize` is the maximum number of items to request at once. If performing `GET` requests this will be made 1 regardless of what is passed in.
 * `bulkCacheUpdates` defaults to `False`. When set to `True`, enables batch cache writing for improved performance. All cache updates from individual API calls are collected and written to the cache database in a single transaction at the end of the bulk operation. This significantly reduces database I/O overhead for large bulk operations.
-* `ignoreerrors` is a boolean value that defaults to `False`. When `True` the `failedrequests` list will be populated and can be checked/accessed in the calling code. This will help prevent single errors in large bulk requests from stopping processing, but it's imperative that the client checks for `failedrequests`.
 
 Returns a list.
 
