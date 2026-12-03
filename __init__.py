@@ -512,7 +512,8 @@ class cqazapipytools:
             if batch_size is not None:
                 if not isinstance(batch_size, int) or batch_size <= 0:
                     raise ValueError('batch_size must be a positive integer')
-            results = self.bulkApiAction(f'fabricext/{vintage}/match{qstr}', 'POST', in_list, min(batch_size, api_max), workers)
+                api_max = min(batch_size, api_max)
+            results = self.bulkApiAction(f'fabricext/{vintage}/match{qstr}', 'POST', in_list, api_max, workers)
         print(f'match() completed in {time.perf_counter() - pcs:.4f}s')
         return results
 
