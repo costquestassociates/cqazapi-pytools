@@ -221,7 +221,9 @@ class cqazapipytools:
                     self.saveCache(url, method, in_json, response.json())
             return response.json()
 
-    def bulkApiAction(self, url, method, in_list, maxsize, workers=4, usecache=None, noarray=False, bulkCacheUpdates=False):
+    def bulkApiAction(self, url, method, in_list, maxsize, workers=4, usecache=None, noarray=False, bulkCacheUpdates=False, startup_jitter=2):
+        if startup_jitter < 0:
+            raise ValueError('startup_jitter must be zero or a positive number of seconds')
         bulk_starttime = time.perf_counter()
         self.count = 0
         self.failedrequests = []
@@ -250,10 +252,14 @@ class cqazapipytools:
             for chunk in chunks:
                 q.put(chunk)
             def worker():
+                first_request = True
                 while True:
                     try:
                         chunk = q.get(block=False)
                         try:
+                            if first_request and startup_jitter > 0:
+                                time.sleep(random.uniform(0, startup_jitter))
+                            first_request = False
                             result = self.apiAction(url, method, chunk, usecache=usecache, noarray=noarray, bulkCacheUpdates=bulkCacheUpdates, cacheUpdates=cacheUpdates)
                         except requests.exceptions.RequestException as e:
                             if not self.ignoreerrors:
@@ -506,14 +512,14 @@ class cqazapipytools:
         qstr = ''
         if interpolate and interpolate == True: qstr = '?interpolate=1'
         if len(in_list) * self.getCredits('fabricext','match','GET') < self.getCredits('fabricext','match','POST'):
-            results = self.bulkApiAction(f'fabricext/{vintage}/match{qstr}', 'GET', in_list, 1, workers)
+            results = self.bulkApiAction(f'fabricext/{vintage}/match{qstr}', 'GET', in_list, 1, workers, startup_jitter=2)
         else:
             api_max = self.getMaxRequest('fabricext','match')
             if batch_size is not None:
                 if not isinstance(batch_size, int) or batch_size <= 0:
                     raise ValueError('batch_size must be a positive integer')
                 api_max = min(batch_size, api_max)
-            results = self.bulkApiAction(f'fabricext/{vintage}/match{qstr}', 'POST', in_list, api_max, workers)
+            results = self.bulkApiAction(f'fabricext/{vintage}/match{qstr}', 'POST', in_list, api_max, workers, startup_jitter=5)
         print(f'match() completed in {time.perf_counter() - pcs:.4f}s')
         return results
 
