@@ -198,7 +198,7 @@ class cqazapipytools:
         except requests.exceptions.RequestException:
             session.close()
             raise
-        if response.status_code == 429:
+        if response.status_code == 429 or 'Retry-After' in response.headers:
             retryafter = int(response.headers.get('Retry-After', 60)) + 1
             print(f'Rate limiting encountered, waiting for {retryafter}s')
             session.close()  # added - discard session before retrying a rate-limited request
