@@ -298,7 +298,7 @@ from cqazapipytools import *
 with cqazapipytools(os.environ['CQAPIKEY'], cachepath='cache.db') as cp:
     geojson = cp.apiAction('geosvc/libgetgeo/tiger/2020/counties?id=01001','GET')
     collect = cp.collect('202412',geojson)
-    attach = cp.attach('202412',in_list=collect,fields=['location_id'])
-    coverage = cp.bulkApiAction('coverage/bdcfixed?vintage=202412', 'POST', [a['location_id'] for a in attach], 1000)
+    translate = cp.attach('fabricext/202412/translate?src=uuid&dest=location_id','POST', collect, 1000)
+    coverage = cp.bulkApiAction('coverage/bdcfixed?vintage=202412', 'POST', [x['location_id'] for x in translate], 1000)
     cp.csvWrite('demo_coverage_output.csv', coverage)
 ```
